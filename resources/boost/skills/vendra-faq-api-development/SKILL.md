@@ -1,79 +1,86 @@
 ---
 name: vendra-faq-api-development
-description: "Use this skill when creating, modifying, reviewing, or testing the Vendra FAQ API module in packages/vendra-faq-api, or when creating future API modules that expose domain modules through Laravel JSON:API. Trigger for JsonApi/V1 servers, schemas, resources, collection queries, resource queries, JSON:API routes, include paths, filters, pagination, sortables, API relationships, API tests, and package service provider wiring."
+description: "Create, modify, review, or test the Vendra FAQ API module in packages/vendra-faq-api. Use for ApiResource DTOs, State providers, query parameters, API Platform operations, filters, pagination, FAQ and multimedia relationships, API tests, and package service provider wiring."
 ---
 
 # Vendra FAQ API
 
-## Required Context
+## Workflow
 
-Always use this skill together with `modular` for module structure, `laravel-best-practices` for Laravel PHP, and `pest-testing` when tests are added or changed.
+- Inspect `composer.json`, sibling files, and existing tests before changing the package.
+- Use Laravel Boost `application-info` and `search-docs` before code changes.
+- Apply `laravel-best-practices` to Laravel PHP and `pest-testing` whenever tests change.
+- Apply `tailwindcss-development` only when changing Blade markup or Tailwind classes.
+- Keep changes inside this package's boundary and preserve its public contracts.
+- Add or update focused Pest coverage, then run `php artisan test --compact --testsuite=vendra-faq-api` and `composer stan`.
 
-Before code changes, use Laravel Boost `application-info` and `search-docs` for Laravel, testing, and any API packages involved. Prefer Boost tools for route, database, and error inspection.
+## Translatable Persistence
+
+- Making a persisted model field translatable is an explicit domain choice unless this package already requires it.
+- Every field listed in a model's `$translatable` array must definitely use a JSON database column. Keep its model traits/casts, factories, validation, Filament locale UI, API serialization, and tests translation-aware.
+- A field not listed in `$translatable` must use the appropriate scalar database type and must not use Spatie Translatable, translatable slug traits, locale switchers, translated callbacks, or translation-shaped array data.
+
+## Vendra Transitive API Policy
+
+- Treat a Vendra dependency intentionally exposed through the public API of a directly required Vendra platform package as part of the supported public contract of that package.
+- Do not add a redundant direct Composer requirement solely because source code imports a type from that exposed dependency.
+- Apply this only to Vendra platform packages listed under `require`; never extend it to `require-dev`, `suggest`, incidental implementation dependencies, or third-party packages. Removing or replacing an exposed dependency is a breaking change; keep `self.version` alignment across the Vendra package graph.
 
 ## Module Boundary
 
-Treat `packages/vendra-faq-api` as the JSON:API layer for `misaf/vendra-faq`.
+Treat `packages/vendra-faq-api` as the API Platform layer for `misaf/vendra-faq`.
 
 - Use namespace `Misaf\VendraFaqApi`.
-- Keep API servers, schemas, API resources, query validators, routes, service providers, and API tests inside this module.
+- Keep API resource DTOs, state providers, query parameters, service providers, and API tests inside this module.
 - Import domain models from `Misaf\VendraFaq`; do not duplicate domain models or persistence logic in the API module.
-- Respect the domain module's tenant awareness and stay tenant-agnostic: tenancy is inherited from the domain models, which derive it from the bound `TenantResolver` in `misaf/vendra-support`. Add no API tenant toggle and never reference a concrete tenant provider such as `Misaf\VendraTenant` (servers, schemas, queries, routes, or tests). The API must build and run whether or not a tenant provider is installed.
+- Keep production API code tenant-provider agnostic: inherit tenancy from the domain models and add no API tenant toggle or `Misaf\VendraTenant` reference in resources, state providers, or query parameters. Feature tests may use a concrete tenant factory solely to establish tenant context; keep the architecture rule scoped to `Misaf\VendraFaqApi`.
 - Keep Filament/admin UI out of this module.
 - Keep dependencies explicit in `composer.json`; do not add or change package dependencies without approval.
 
-## JSON:API Shape
+## API Platform Shape
 
-Follow the current `JsonApi/V1` layout.
+Expose read models as API Platform resources in `src/ApiResource` (`FaqResource`, `FaqCategoryResource`), served by the shared `Misaf\VendraApi\State\EloquentResourceProvider`, with each resource's query in a `src/State` links handler (for example `FaqLinksHandler`) and its serialization in a mapper (for example `FaqMapper`).
 
-- Register routes in `routes/api.php` with `JsonApiRoute::server('vendra-faq')->prefix('v1')`.
-- Use `JsonApiController` for standard resource endpoints.
-- Keep resource type names kebab-case and stable, for example `faqs`, `faq-categories`.
-- Register schemas in `JsonApi\V1\Server::allSchemas()`.
-- Keep `authorizable()` behavior intentional; do not silently enable or disable authorization.
-- Use schema classes for fields, relationships, filters, pagination, and sortables.
+- Define each resource as a `final readonly` DTO annotated with `#[ApiResource]`, declaring `Get`/`GetCollection` operations with explicit `uriTemplate` paths and a `provider`.
+- Keep each resource `shortName` and URI path stable and kebab-case, for example `/content/faqs`, `/content/faq-categories`.
+- Reference related resources, including multimedia, with `Misaf\VendraApi\ApiResource\ResourceReference` instead of embedding foreign models.
+- Register the `src/ApiResource` directory into `api-platform.resources` and tag each state provider as `ProviderInterface` in the module service provider.
+- Keep resources read-only unless a mutation is an explicit product decision.
 
-## Schema Standards
+## Resource DTO Standards
 
-Schema classes define the public API contract.
+Resource DTOs define the public API contract.
 
-- Use `ID::make()` and typed field classes instead of raw arrays.
-- Use `ArrayHash` for translated JSON columns such as `name`, `description`, and `slug`.
-- Mark generated, positional, timestamp, media, and relationship fields read-only where clients should not mutate them.
-- Keep include paths explicit and minimal.
-- Use `PagePagination::make()` and preserve default pagination unless product requirements change.
-- Expose sortable fields with `->sortable()` and add custom sortables in `sortables()`.
-- Keep relationship names aligned with the domain model methods.
+- Mark the identifier property with `#[ApiProperty(identifier: true)]` and give every property an explicit type.
+- Expose translated columns as `array<string, string>` locale maps such as `title` and `description`.
+- Keep raw foreign keys and internal columns off the DTO; expose only intentionally public fields.
+- Do the Eloquent querying, hydration, filtering, and pagination in the state provider, not the DTO.
 
 ## Filter And Query Standards
 
-Keep schema filters and request validation in sync.
+Declare supported query parameters on the resource operation.
 
-- Add every schema filter to the matching `ResourceQuery` or `CollectionQuery` validation rules.
-- Validate `fields`, `filter`, `include`, `page`, `sort`, and `withCount` with `LaravelJsonApi\Validation\Rule` helpers.
-- For translated attribute filters, use the active locale path such as `name->{$locale}` and `slug->{$locale}`.
-- Use `like` filters with deserialization only for intentional partial text search.
-- Use `WhereIdIn` and `WhereIdNotIn` for id inclusion and exclusion.
-- Use `Has`, `WhereHas`, and `WhereDoesntHave` for relationship filters.
-- Keep soft-delete filter rules aligned with actual schema behavior before exposing `with-trashed` or `only-trashed`.
+- Add each filter as a `QueryParameter` with an API Platform filter (`EqualsFilter`, `BooleanFilter`, ...) and Laravel `constraints`.
+- Set each parameter's `property` to the model column the state provider filters on.
+- Apply the declared parameters inside the state provider when building the Eloquent query.
+- For translated column filters, filter on the active-locale JSON path.
 
 ## Service Provider And Routes
 
 Keep package bootstrapping minimal and predictable.
 
-- Use the module `ServiceProvider` for package configuration and route loading.
-- Load only this module's API routes from the API module.
-- Keep route middleware consistent with existing routes, including `api` and `vendra.locale`.
-- Do not use host-app route files for module endpoints unless integrating the package at application level.
+- Use the module `ServiceProvider` to register `src/ApiResource` into `api-platform.resources` and tag the state providers; API Platform generates routes from the resource operations.
+- Do not hand-register route files for resource endpoints.
+- Keep routes localization-package agnostic; locale-aware providers read Laravel's current locale, which the host application may resolve by any mechanism.
 
 ## Testing And Verification
 
 Use Pest tests to protect API contracts.
 
 - Keep tests purposeful and prevent unnecessary ones: cover behavior, contracts, and edge cases — not framework internals or trivially typed code. Do not duplicate coverage a focused test already proves, and do not add throwaway verification scripts (or `tinker`) when a test fits.
-- Add route tests for every new resource endpoint and relationship endpoint.
-- Add server tests when schemas, resource names, or `Server` behavior changes.
-- Add request validation tests when filters, includes, sparse fieldsets, sorting, pagination, or relationship filters change.
+- Add tests for every new resource operation and its query parameters.
+- Add tests when resource shape, `shortName`, or URI paths change.
+- Add tests when query parameters, filters, or pagination change.
 - Keep Pest architecture tests in `tests/ArchTest.php`: the `php`, `security`, and `laravel` presets, plus an expectation that the module stays tenant-agnostic, e.g. `arch()->expect('Misaf\VendraFaqApi')->not->toUse('Misaf\VendraTenant')`. The API module may depend on `Misaf\VendraFaq`, but not on any concrete tenant provider.
-- Run module checks from the package when possible: `composer --working-dir=packages/vendra-faq-api test` and `composer --working-dir=packages/vendra-faq-api analyse`.
-- If PHP files changed, run Pint for the touched code: `vendor/bin/pint --dirty --format agent` from the host app, or the module formatter if working only inside the package.
+- Run checks from the host app: `php artisan test --compact --testsuite=vendra-faq-api` and `composer stan`.
+- If PHP files changed, run Pint for the touched code: `vendor/bin/pint --dirty --format agent` from the host app.
